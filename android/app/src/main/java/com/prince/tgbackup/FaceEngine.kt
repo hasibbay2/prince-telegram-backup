@@ -126,8 +126,12 @@ object FaceEngine {
      * The old single similarity fit directly to the final reference
      * points cannot match both axes at once, so every crop was
      * distorted differently from what the model was calibrated on.
+     * v7 (v0.4.8): the v0.4.7 self-test proved embeddings on the
+     * phone were NaN (same crop scored 0%, nearest -100%), so every
+     * face became its own group. All stored embeddings are garbage
+     * and must be recomputed with the fixed Embedder.
      */
-    const val SCAN_VERSION = 6
+    const val SCAN_VERSION = 7
 
     data class ScanProgress(
         val running: Boolean = false,
@@ -234,18 +238,30 @@ object FaceEngine {
     // ---------------------------------------------------------- embedding
 
     class Embedder(context: Context) : AutoCloseable {
-        private val interpreter: Interpreter
+        private val modelBuffer: ByteBuffer
+        private var interpreter: Interpreter
+        private var configIndex = 0
+
+        // Interpreter configurations tried in order. The v0.4.7
+        // self-test showed the model returning NaN on the phone with
+        // the old config (4 threads, default delegate), which made
+        // every embedding NaN and every face its own group. XNNPACK
+        // off + single thread first; fall through if output is still
+        // non-finite.
+        private val configs: List<() -> Interpreter.Options> = listOf(
+            { Interpreter.Options().setNumThreads(1).setUseXNNPACK(false) },
+            { Interpreter.Options().setNumThreads(4).setUseXNNPACK(false) },
+            { Interpreter.Options().setNumThreads(1) },
+            { Interpreter.Options().setNumThreads(4) }
+        )
 
         init {
             val bytes = modelBytes(context)
-            val buffer = ByteBuffer.allocateDirect(bytes.size)
+            modelBuffer = ByteBuffer.allocateDirect(bytes.size)
                 .order(ByteOrder.nativeOrder())
                 .put(bytes)
                 .apply { rewind() }
-            interpreter = Interpreter(
-                buffer,
-                Interpreter.Options().setNumThreads(4)
-            )
+            interpreter = newInterpreter()
             val inShape = interpreter.getInputTensor(0).shape()
             val outShape = interpreter.getOutputTensor(0).shape()
             check(
@@ -254,6 +270,11 @@ object FaceEngine {
             ) {
                 "মডেলের আকার মিলছে না: in=${inShape.toList()} out=${outShape.toList()}"
             }
+        }
+
+        private fun newInterpreter(): Interpreter {
+            modelBuffer.rewind()
+            return Interpreter(modelBuffer, configs[configIndex]())
         }
 
         /** [face] must be a 128x128 aligned crop. Returns L2-normalized embedding. */
@@ -270,10 +291,28 @@ object FaceEngine {
                 input.putFloat((((px shr 8) and 0xFF) - 127.5f) / 127.5f)
                 input.putFloat(((px and 0xFF) - 127.5f) / 127.5f)
             }
-            input.rewind()
-            val output = Array(1) { FloatArray(EMBEDDING_DIM) }
-            interpreter.run(input, output)
-            return l2Normalize(output[0])
+            while (true) {
+                input.rewind()
+                val output = Array(1) { FloatArray(EMBEDDING_DIM) }
+                interpreter.run(input, output)
+                val emb = output[0]
+                if (emb.all { it.isFinite() } && emb.any { it != 0f }) {
+                    return l2Normalize(emb)
+                }
+                // Non-finite/zero output: this delegate config is
+                // broken on this phone. Try the next one; never store
+                // a garbage embedding.
+                Log.w(
+                    TAG,
+                    "embedder config $configIndex gave non-finite output"
+                )
+                if (configIndex >= configs.lastIndex) {
+                    error("ফেস মডেল এই ফোনে হিসাব দিচ্ছে না (NaN)")
+                }
+                configIndex++
+                interpreter.close()
+                interpreter = newInterpreter()
+            }
         }
 
         override fun close() = interpreter.close()
@@ -283,7 +322,7 @@ object FaceEngine {
         var sum = 0.0
         for (x in v) sum += x * x
         val norm = sqrt(sum).toFloat()
-        if (norm <= 0f) return v
+        if (!norm.isFinite() || norm <= 0f) return v
         return FloatArray(v.size) { v[it] / norm }
     }
 
