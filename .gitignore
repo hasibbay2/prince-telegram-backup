@@ -1,0 +1,22 @@
+# Signing secrets — never commit these
+keystore/
+*.jks
+*.keystore
+keystore.properties
+
+# Local machine files
+local.properties
+.gradle/
+**/build/
+*.apk
+*.aab
+
+# Downloaded at build time by scripts/fetch-model.sh (SHA-256 verified)
+android/app/src/main/assets/models/*.tflite
+
+# Gradle wrapper jar is restored by Android Studio / setup-gradle in CI
+android/gradle/wrapper/gradle-wrapper.jar
+
+.idea/
+*.iml
+.DS_Store
