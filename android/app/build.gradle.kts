@@ -16,6 +16,14 @@ val keystoreProps = Properties().apply {
 }
 val hasReleaseKey = keystorePropsFile.exists()
 
+// Built-in Telegram api_id/api_hash for easy login (v0.5.0): supplied at
+// build time from ../keystore/telegram.properties (never in source
+// control), so relatives/friends only enter phone number + OTP.
+val telegramPropsFile = rootProject.file("../keystore/telegram.properties")
+val telegramProps = Properties().apply {
+    if (telegramPropsFile.exists()) telegramPropsFile.inputStream().use { load(it) }
+}
+
 android {
     namespace = "com.prince.tgbackup"
     compileSdk = 35
@@ -25,8 +33,16 @@ android {
         applicationId = "com.prince.tgbackup"
         minSdk = 29
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.4.9"
+        versionCode = 14
+        versionName = "0.5.0"
+        buildConfigField(
+            "int", "TG_API_ID",
+            telegramProps.getProperty("apiId", "0")
+        )
+        buildConfigField(
+            "String", "TG_API_HASH",
+            "\"" + telegramProps.getProperty("apiHash", "") + "\""
+        )
         ndk {
             abiFilters += "arm64-v8a"
         }

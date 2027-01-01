@@ -4,17 +4,23 @@ import android.content.Context
 import android.util.Base64
 import java.security.SecureRandom
 
-/** App-private settings. api_id/api_hash are entered by the user, never hardcoded. */
+/**
+ * App-private settings. api_id/api_hash: built into the APK at build
+ * time (v0.5.0, for easy family/friend login) or entered by the user
+ * on first run when no built-in credentials are present.
+ */
 class Prefs(context: Context) {
     private val sp = context.applicationContext
         .getSharedPreferences("settings", Context.MODE_PRIVATE)
 
     var apiId: Int
-        get() = sp.getInt("api_id", 0)
+        get() = sp.getInt("api_id", 0).takeIf { it > 0 }
+            ?: BuildConfig.TG_API_ID
         set(v) = sp.edit().putInt("api_id", v).apply()
 
     var apiHash: String
-        get() = sp.getString("api_hash", "") ?: ""
+        get() = sp.getString("api_hash", "")?.takeIf { it.isNotBlank() }
+            ?: BuildConfig.TG_API_HASH
         set(v) = sp.edit().putString("api_hash", v).apply()
 
     val isConfigured: Boolean get() = apiId > 0 && apiHash.isNotBlank()
