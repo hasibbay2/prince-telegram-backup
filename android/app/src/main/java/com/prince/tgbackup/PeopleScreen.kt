@@ -354,6 +354,19 @@ fun PeopleScreen(
                         onClick = {
                             busy = true
                             scope.launch {
+                                status = withContext(Dispatchers.IO) {
+                                    runCatching { FaceEngine.selfTest(context) }
+                                        .getOrElse { "পরীক্ষা ব্যর্থ: ${it.message}" }
+                                }
+                                busy = false
+                            }
+                        }
+                    ) { Text("ফেস পরীক্ষা করো") }
+                    OutlinedButton(
+                        enabled = !busy,
+                        onClick = {
+                            busy = true
+                            scope.launch {
                                 withContext(Dispatchers.IO) {
                                     faceDao.deleteAllScanned()
                                 }

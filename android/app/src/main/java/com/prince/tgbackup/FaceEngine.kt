@@ -805,6 +805,59 @@ object FaceEngine {
         return members.size
     }
 
+    /**
+     * On-phone self-test (v0.4.7): re-embeds the largest stored face
+     * from its photo and reports (same crop again, horizontally
+     * flipped crop, nearest other group). Offline the model scores
+     * ~0.69 same-person / ~0.23 different, and identical crops must
+     * score ~1.0; anything far from that on the phone pinpoints
+     * whether the model, the crop, or the stored embeddings are bad.
+     */
+    suspend fun selfTest(context: Context): String {
+        val db = AppDb.get(context)
+        val faces = db.faceDao().allFaces().filter { !it.excluded }
+        if (faces.isEmpty()) return "পরীক্ষা: এখনো কোনো মুখ স্ক্যান হয়নি"
+        val biggest = faces.maxByOrNull {
+            (it.right - it.left) * (it.bottom - it.top)
+        }!!
+        val item = db.mediaDao().all().firstOrNull { it.id == biggest.mediaId }
+            ?: return "পরীক্ষা: মুখের ছবিটা পাওয়া যাচ্ছে না"
+        val bitmap = loadBitmapForItem(context, item)
+        try {
+            val detector = createDetector()
+            val detected = detect(detector, bitmap)
+            if (detected.isEmpty()) {
+                return "পরীক্ষা: ওই ছবিতে এখন মুখই পাওয়া যাচ্ছে না"
+            }
+            val det = detected.maxByOrNull { it.box.width() * it.box.height() }!!
+            val crop = alignCrop(bitmap, det)
+            val flipMatrix = Matrix().apply { setScale(-1f, 1f) }
+            val flipped = Bitmap.createBitmap(
+                crop, 0, 0, crop.width, crop.height, flipMatrix, true
+            )
+            Embedder(context).use { embedder ->
+                val a = embedder.embed(crop)
+                val b = embedder.embed(crop)
+                val c = embedder.embed(flipped)
+                val stored = bytesToEmbedding(biggest.embedding)
+                // Nearest other face in the whole library.
+                var nearest = -1f
+                for (face in faces) {
+                    if (face.id == biggest.id) continue
+                    val s = cosine(a, bytesToEmbedding(face.embedding))
+                    if (s > nearest) nearest = s
+                }
+                fun pct(v: Float) = (v * 100).toInt()
+                return "পরীক্ষা: একই ক্রপ আবার ${pct(cosine(a, b))}% · " +
+                    "উল্টানো ক্রপ ${pct(cosine(a, c))}% · " +
+                    "জমা এমবেডিংয়ের সঙ্গে ${pct(cosine(a, stored))}% · " +
+                    "সবচেয়ে কাছের অন্য মুখ ${pct(nearest)}%"
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
     data class MergeSuggestion(
         val personA: Long,
         val personB: Long,
