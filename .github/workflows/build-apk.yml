@@ -1,0 +1,87 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK platform and build tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Fetch face model (SHA-256 verified)
+        run: bash scripts/fetch-model.sh
+
+      # If the release keystore is provided as repository secrets, build a
+      # signed release APK that installs over the existing app as an update.
+      # Without secrets, build an installable debug APK (different signature:
+      # it will NOT install over a release-signed copy).
+      - name: Build APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VERSION=$(grep -oP 'versionName = "\K[^"]+' android/app/build.gradle.kts)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          if [ -n "${KEYSTORE_BASE64:-}" ]; then
+            mkdir -p keystore
+            echo "$KEYSTORE_BASE64" | base64 -d > keystore/release.jks
+            {
+              echo "storeFile=release.jks"
+              echo "storePassword=$KEYSTORE_PASSWORD"
+              echo "keyAlias=$KEY_ALIAS"
+              echo "keyPassword=$KEY_PASSWORD"
+            } > keystore/keystore.properties
+            gradle -p android :app:assembleRelease --console=plain
+            cp android/app/build/outputs/apk/release/app-release.apk \
+              "Prince_Telegram_Backup_v${VERSION}.apk"
+          else
+            echo "::warning::No signing secrets set - building debug APK (different signature, will not update over a release-signed install)."
+            gradle -p android :app:assembleDebug --console=plain
+            cp android/app/build/outputs/apk/debug/app-debug.apk \
+              "Prince_Telegram_Backup_v${VERSION}-debug.apk"
+          fi
+          ls -lh Prince_Telegram_Backup_v*.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Prince_Telegram_Backup_v${{ env.VERSION }}-apk
+          path: Prince_Telegram_Backup_v*.apk
+          if-no-files-found: error
+
+      - name: Publish release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" Prince_Telegram_Backup_v*.apk \
+            --title "Prince Telegram Backup $GITHUB_REF_NAME" \
+            --notes "APK build for $GITHUB_REF_NAME. See README for signing notes." \
+            || gh release upload "$GITHUB_REF_NAME" Prince_Telegram_Backup_v*.apk --clobber
