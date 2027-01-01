@@ -145,7 +145,7 @@ class Prefs(context: Context) {
      */
     var faceThreshold: Float
         get() = sp.getFloat("face_threshold", FaceEngine.MATCH_THRESHOLD)
-            .coerceIn(0.25f, 0.65f)
+            .coerceIn(0.15f, 0.65f)
         set(v) = sp.edit().putFloat("face_threshold", v).apply()
 
     /** JSON name/hidden claims preserved across the v3 embedding heal. */

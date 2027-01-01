@@ -378,15 +378,16 @@ fun PeopleScreen(
                             prefs.faceThreshold = threshold
                             busy = true
                             scope.launch {
-                                withContext(Dispatchers.IO) {
+                                val groups = withContext(Dispatchers.IO) {
                                     FaceEngine.recluster(context, threshold)
                                 }
                                 busy = false
-                                status = "নতুন মিলের মাত্রায় আবার গ্রুপ করা হয়েছে"
+                                status = "নতুন মিলের মাত্রায় আবার গ্রুপ " +
+                                    "করা হয়েছে — এখন ${bn(groups)}টি গ্রুপ"
                             }
                         },
-                        valueRange = 0.28f..0.60f,
-                        steps = 31
+                        valueRange = 0.15f..0.60f,
+                        steps = 44
                     )
                 }
             }

@@ -94,7 +94,7 @@ object FaceEngine {
     const val MODEL_SIZE_MB = "৪.৫"
     const val INPUT_SIZE = 128
     const val EMBEDDING_DIM = 256
-    const val MATCH_THRESHOLD = 0.42f
+    const val MATCH_THRESHOLD = 0.34f
 
     // Intel's published reference landmarks (normalized) for this model,
     // IMAGE-relative order: image-left eye, image-right eye, nose tip,
@@ -113,8 +113,15 @@ object FaceEngine {
      * v3 (v0.4.3): landmark left/right were swapped (see detect()), so all
      * embeddings computed before are garbage and face-bearing photos are
      * re-embedded. Zero-face photos keep their scanned mark.
+     * v5 (v0.4.5): same person still split into separate groups on
+     * v0.4.4 at every slider value, so force one clean re-embed of all
+     * face-bearing photos (stale embeddings from an earlier build with
+     * the same scan version would otherwise survive forever) and reset
+     * the match threshold to the model publisher's same-person point
+     * (0.34; the old 0.42 default was stricter than the upstream
+     * false-accept 1e-3 threshold for this exact model).
      */
-    const val SCAN_VERSION = 4
+    const val SCAN_VERSION = 5
 
     data class ScanProgress(
         val running: Boolean = false,
@@ -663,14 +670,15 @@ object FaceEngine {
      * Names/hidden/cover survive by majority overlap with the old groups;
      * excluded faces stay excluded. No photo is rescanned.
      */
+    /** Returns the number of person groups after regrouping. */
     suspend fun recluster(
         context: Context,
         threshold: Float = Prefs(context).faceThreshold
-    ) {
+    ): Int {
         val dao = AppDb.get(context).faceDao()
         val oldPersons = dao.allPersons().associateBy { it.id }
         val faces = dao.allFaces().filter { !it.excluded }
-        if (faces.isEmpty()) return
+        if (faces.isEmpty()) return 0
         val embs = faces.associate { it.id to bytesToEmbedding(it.embedding) }
         val ordered = faces.sortedByDescending {
             (it.right - it.left) * (it.bottom - it.top)
@@ -755,6 +763,7 @@ object FaceEngine {
             }
         }
         Log.i(TAG, "recluster done: ${faces.size} faces -> ${members.size} people")
+        return members.size
     }
 
     data class MergeSuggestion(
@@ -783,7 +792,7 @@ object FaceEngine {
                 val key = "${min(a, b)}:${max(a, b)}"
                 if (key in dismissed) continue
                 val score = cosine(centroids.getValue(a), centroids.getValue(b))
-                if (score >= prefs.faceThreshold - 0.15f &&
+                if (score >= prefs.faceThreshold - 0.20f &&
                     score < prefs.faceThreshold
                 ) {
                     out.add(MergeSuggestion(a, b, score))
@@ -977,6 +986,9 @@ class FaceScanWorker(
                         "${claims.size} name claims kept"
                 )
                 prefs.faceScanVersion = FaceEngine.SCAN_VERSION
+                // v5: a threshold left at an extreme from slider
+                // experiments must not poison the fresh grouping.
+                prefs.faceThreshold = FaceEngine.MATCH_THRESHOLD
             }
 
             if (inputData.getBoolean(FaceScheduler.KEY_MANUAL, false)) {

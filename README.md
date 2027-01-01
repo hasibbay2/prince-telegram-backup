@@ -5,7 +5,7 @@ Google Photos-এর মতো অ্যান্ড্রয়েড অ্য
 জায়গা / মুখ (face) অনুযায়ী ফিল্টার করা যায়। বিস্তারিত পরিকল্পনা ও
 ভার্সন ইতিহাস: [PLAN.md](PLAN.md)
 
-- বর্তমান ভার্সন: **0.4.4** (versionCode 8), arm64-v8a, Android 10+ (minSdk 29)
+- বর্তমান ভার্সন: **0.4.5** (versionCode 9), arm64-v8a, Android 10+ (minSdk 29)
 - Kotlin + Jetpack Compose, Room, WorkManager, ML Kit face detection,
   TensorFlow Lite embedding মডেল (অন-ডিভাইস, মুখের ডেটা ফোনের বাইরে যায় না)
 - Telegram `api_id` / `api_hash` কোডে নেই — অ্যাপের প্রথম চালুতে ইউজার নিজে বসায়
