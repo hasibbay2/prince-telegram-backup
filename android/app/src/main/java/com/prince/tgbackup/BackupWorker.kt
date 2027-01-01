@@ -278,7 +278,7 @@ class BackupWorker(
         }
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
-            .setContentTitle("টেলিগ্রাম ব্যাকআপ")
+            .setContentTitle("MeghBox")
             .setContentText(text)
             .setOngoing(true)
             .build()

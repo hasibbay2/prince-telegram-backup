@@ -24,7 +24,7 @@
         android:name=".BackupApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="টেলিগ্রাম ব্যাকআপ"
+        android:label="MeghBox"
         android:supportsRtl="true"
         android:theme="@style/Theme.TgBackup">
 

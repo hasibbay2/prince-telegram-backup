@@ -136,7 +136,7 @@ private fun SetupScreen(onSave: (Int, String) -> Unit) {
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("টেলিগ্রাম ব্যাকআপ", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text("MeghBox", fontSize = 26.sp, fontWeight = FontWeight.Bold)
         Text(
             "তোমার নিজের Telegram অ্যাকাউন্ট দিয়েই ব্যাকআপ হবে, ফাইলপ্রতি 2 GB পর্যন্ত। " +
                 "এর জন্য Telegram-এর কাছ থেকে নিজের api_id আর api_hash লাগবে — একবারই বানাতে হয়, ফ্রি।"
@@ -498,7 +498,7 @@ private fun MainScreen() {
                 .padding(horizontal = 16.dp)
         ) {
             Spacer(Modifier.height(12.dp))
-            Text("টেলিগ্রাম ব্যাকআপ", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("MeghBox", fontSize = 22.sp, fontWeight = FontWeight.Bold)
             message?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
             }
