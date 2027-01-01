@@ -143,10 +143,15 @@ class Prefs(context: Context) {
      * different people may mix); higher = stricter. Default calibrated
      * offline on LFW with this model (see FaceEngine).
      */
+    // v0.4.9: fixed at 50% by the user's choice; no slider any more.
     var faceThreshold: Float
-        get() = sp.getFloat("face_threshold", FaceEngine.MATCH_THRESHOLD)
-            .coerceIn(0.15f, 0.65f)
+        get() = FaceEngine.MATCH_THRESHOLD
         set(v) = sp.edit().putFloat("face_threshold", v).apply()
+
+    /** Face-id pairs the user manually separated; never re-merge them. */
+    var faceCannotLink: Set<String>
+        get() = sp.getStringSet("face_cannot_link", emptySet()) ?: emptySet()
+        set(v) = sp.edit().putStringSet("face_cannot_link", v).apply()
 
     /** JSON name/hidden claims preserved across the v3 embedding heal. */
     var faceNameClaims: String

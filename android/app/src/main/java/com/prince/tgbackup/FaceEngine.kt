@@ -94,7 +94,7 @@ object FaceEngine {
     const val MODEL_SIZE_MB = "৪.৫"
     const val INPUT_SIZE = 128
     const val EMBEDDING_DIM = 256
-    const val MATCH_THRESHOLD = 0.34f
+    const val MATCH_THRESHOLD = 0.50f
 
     // Intel's published reference landmarks (normalized) for this model,
     // IMAGE-relative order: image-left eye, image-right eye, nose tip,
@@ -758,6 +758,20 @@ object FaceEngine {
         val faces = dao.allFaces().filter { !it.excluded }
         if (faces.isEmpty()) return 0
         val embs = faces.associate { it.id to bytesToEmbedding(it.embedding) }
+        // Manual separations (v0.4.9): pairs that must never end up in
+        // the same cluster again, whatever the threshold says.
+        val cannotLink = mutableMapOf<Long, MutableSet<Long>>()
+        for (pair in Prefs(context).faceCannotLink) {
+            val parts = pair.split(":")
+            val a = parts.getOrNull(0)?.toLongOrNull() ?: continue
+            val b = parts.getOrNull(1)?.toLongOrNull() ?: continue
+            cannotLink.getOrPut(a) { mutableSetOf() } += b
+            cannotLink.getOrPut(b) { mutableSetOf() } += a
+        }
+        fun blocked(faceId: Long, cluster: List<Face>): Boolean {
+            val banned = cannotLink[faceId] ?: return false
+            return cluster.any { it.id in banned }
+        }
         val ordered = faces.sortedByDescending {
             (it.right - it.left) * (it.bottom - it.top)
         }
@@ -769,6 +783,7 @@ object FaceEngine {
             var best = -1
             var bestScore = threshold
             for (i in centroids.indices) {
+                if (blocked(face.id, members[i])) continue
                 val score = cosine(emb, centroids[i])
                 if (score >= bestScore) {
                     bestScore = score
@@ -793,7 +808,9 @@ object FaceEngine {
             merged = false
             outer@ for (i in members.indices) {
                 for (j in i + 1 until members.size) {
-                    if (cosine(centroids[i], centroids[j]) >= threshold) {
+                    if (!members[j].any { blocked(it.id, members[i]) } &&
+                        cosine(centroids[i], centroids[j]) >= threshold
+                    ) {
                         val ni = members[i].size
                         val nj = members[j].size
                         centroids[i] = l2Normalize(

@@ -182,6 +182,8 @@ fun PeopleScreen(
             }
         }
     }
+    var splitTarget by remember { mutableStateOf<Person?>(null) }
+    var splitSelection by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var renameTarget by remember { mutableStateOf<Person?>(null) }
     var renameText by remember { mutableStateOf("") }
     var mergeSelection by remember { mutableStateOf<Set<Long>>(emptySet()) }
@@ -313,94 +315,6 @@ fun PeopleScreen(
                             "${bn(scannedCount)}টি · মুখ ${bn(faces.size)}টি · " +
                             "গ্রুপ ${bn(groupCount)}টি",
                         fontSize = 13.sp, fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "ফেস মডেল: " +
-                            if (FaceEngine.isModelBundled(context)) {
-                                "অ্যাপের ভেতরেই আছে ✓"
-                            } else if (FaceEngine.isModelReady(context)) {
-                                "নামানো আছে ✓"
-                            } else {
-                                "নেই ✗"
-                            } +
-                            " · মুখ চেনার অংশ (Play Services): " +
-                            when (detectorReady) {
-                                true -> "প্রস্তুত ✓"
-                                false -> "এখনো নামেনি — ইন্টারনেট চালু রেখে স্ক্যান চাপো"
-                                null -> "যাচাই হচ্ছে…"
-                            },
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (prefs.faceDiagAt > 0) {
-                        Text(
-                            "শেষ স্ক্যান: ${bn(prefs.faceDiagAttempted)}টি ছবি চেষ্টা, " +
-                                "${bn(prefs.faceDiagErrors)}টিতে সমস্যা" +
-                                if (prefs.faceDiagSkipped > 0) {
-                                    ", ${bn(prefs.faceDiagSkipped)}টি খোলা " +
-                                        "যায়নি বলে বাদ"
-                                } else {
-                                    ""
-                                } +
-                                if (prefs.faceDiagFirstError.isNotBlank()) {
-                                    "\nপ্রথম সমস্যা: ${prefs.faceDiagFirstError}"
-                                } else "",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    OutlinedButton(
-                        enabled = !busy,
-                        onClick = {
-                            busy = true
-                            scope.launch {
-                                status = withContext(Dispatchers.IO) {
-                                    runCatching { FaceEngine.selfTest(context) }
-                                        .getOrElse { "পরীক্ষা ব্যর্থ: ${it.message}" }
-                                }
-                                busy = false
-                            }
-                        }
-                    ) { Text("ফেস পরীক্ষা করো") }
-                    OutlinedButton(
-                        enabled = !busy,
-                        onClick = {
-                            busy = true
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    faceDao.deleteAllScanned()
-                                }
-                                FaceScheduler.restartNow(context)
-                                busy = false
-                                status = "সব ছবি আবার প্রথম থেকে স্ক্যান হচ্ছে…"
-                            }
-                        }
-                    ) { Text("সব ছবি আবার স্ক্যান করো") }
-                    // Match strictness (v0.4.3): tune without a new APK.
-                    Text(
-                        "মিলের মাত্রা: ${bn((threshold * 100).toInt())}%" +
-                            " (কমালে একই মানুষের ভাগ হওয়া গ্রুপ মিলবে, " +
-                            "বাড়ালে আলাদা মানুষ মেশার ভয় কমবে)",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Slider(
-                        value = threshold,
-                        onValueChange = { threshold = it },
-                        onValueChangeFinished = {
-                            prefs.faceThreshold = threshold
-                            busy = true
-                            scope.launch {
-                                val groups = withContext(Dispatchers.IO) {
-                                    FaceEngine.recluster(context, threshold)
-                                }
-                                busy = false
-                                status = "নতুন মিলের মাত্রায় আবার গ্রুপ " +
-                                    "করা হয়েছে — এখন ${bn(groups)}টি গ্রুপ"
-                            }
-                        },
-                        valueRange = 0.15f..0.60f,
-                        steps = 44
                     )
                 }
             }
@@ -644,6 +558,108 @@ fun PeopleScreen(
         }
     }
 
+    splitTarget?.let { person ->
+        val personFaces = faces.filter { it.personId == person.id && !it.excluded }
+        AlertDialog(
+            onDismissRequest = { splitTarget = null },
+            title = { Text("ভুল ছবিগুলো বাছো") },
+            text = {
+                Column {
+                    Text(
+                        "যে ছবিগুলো এই মানুষের নয় সেগুলোতে চাপ দাও, " +
+                            "তারপর আলাদা করো। আলাদা করা ছবি আর এই " +
+                            "গ্রুপের সঙ্গে মিশবে না।",
+                        fontSize = 13.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(4),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.height(360.dp)
+                    ) {
+                        items(personFaces, key = { it.id }) { face ->
+                            val chosen = face.id in splitSelection
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .combinedClickable(onClick = {
+                                        splitSelection = if (chosen) {
+                                            splitSelection - face.id
+                                        } else {
+                                            splitSelection + face.id
+                                        }
+                                    })
+                                    .then(
+                                        if (chosen) Modifier.border(
+                                            3.dp,
+                                            MaterialTheme.colorScheme.error,
+                                            CircleShape
+                                        ) else Modifier
+                                    )
+                            ) {
+                                FaceCropImage(
+                                    face, mediaById[face.mediaId],
+                                    Modifier.fillMaxSize()
+                                )
+                                if (chosen) {
+                                    Text(
+                                        "✕", color = Color.Red,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.align(Alignment.TopEnd)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = splitSelection.isNotEmpty() &&
+                        splitSelection.size < personFaces.size,
+                    onClick = {
+                        val chosen = splitSelection
+                        val remaining = personFaces
+                            .filter { it.id !in chosen }
+                        splitTarget = null
+                        busy = true
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                val newId = faceDao.insertPerson(
+                                    Person(
+                                        coverFaceId = chosen.first(),
+                                        createdAt = System.currentTimeMillis()
+                                    )
+                                )
+                                for (face in personFaces) {
+                                    if (face.id in chosen) {
+                                        faceDao.updateFace(
+                                            face.copy(personId = newId)
+                                        )
+                                    }
+                                }
+                                val pairs = prefs.faceCannotLink.toMutableSet()
+                                for (a in chosen) for (b in remaining) {
+                                    pairs += "${minOf(a, b.id)}:${maxOf(a, b.id)}"
+                                }
+                                prefs.faceCannotLink = pairs
+                            }
+                            busy = false
+                            status = "আলাদা গ্রুপ হয়ে গেছে — এবার নাম দাও"
+                            IndexBackupScheduler.enqueueNow(context)
+                        }
+                    }
+                ) { Text("আলাদা করো (${bn(splitSelection.size)}টি)") }
+            },
+            dismissButton = {
+                TextButton(onClick = { splitTarget = null }) {
+                    Text("বাতিল")
+                }
+            }
+        )
+    }
+
     menuTarget?.let { person ->
         AlertDialog(
             onDismissRequest = { menuTarget = null },
@@ -667,6 +683,11 @@ fun PeopleScreen(
                             }
                         }
                     }) { Text(if (person.hidden) "দেখাও" else "লুকাও") }
+                    TextButton(onClick = {
+                        menuTarget = null
+                        splitTarget = person
+                        splitSelection = emptySet()
+                    }) { Text("ভুল ছবি আলাদা করো") }
                     TextButton(onClick = {
                         menuTarget = null
                         mergeSelection = mergeSelection + person.id
