@@ -120,8 +120,14 @@ object FaceEngine {
      * the match threshold to the model publisher's same-person point
      * (0.34; the old 0.42 default was stricter than the upstream
      * false-accept 1e-3 threshold for this exact model).
+     * v6 (v0.4.6): alignment now follows the model publisher's exact
+     * two-step warp (similarity to the ArcFace 112 template, then the
+     * anisotropic K mapping to Intel's 96x112 template scaled to 128).
+     * The old single similarity fit directly to the final reference
+     * points cannot match both axes at once, so every crop was
+     * distorted differently from what the model was calibrated on.
      */
-    const val SCAN_VERSION = 5
+    const val SCAN_VERSION = 6
 
     data class ScanProgress(
         val running: Boolean = false,
@@ -542,44 +548,76 @@ object FaceEngine {
         if (a != null && b != null && a.x > b.x) b to a else a to b
 
     /**
-     * Aligns a face to the model's 128x128 reference using a similarity
-     * transform from the landmarks; falls back to a square bbox crop.
+     * Aligns a face exactly the way the model publisher does
+     * (face_detection_tflite FaceDetector.getFaceEmbedding):
+     * 1. similarity transform from landmarks (eyes, nose, mouth centre)
+     *    to the ArcFace 112x112 template;
+     * 2. anisotropic K = [[128/96, 0, -8*128/96], [0, 128/112, 0]]
+     *    mapping that template onto Intel's 96x112 template at 128.
+     * A single similarity fit straight to the final reference points
+     * (v0.4.5 and earlier) cannot satisfy both axes, so crops were
+     * squeezed differently from the calibrated warp and same-person
+     * scores collapsed. Falls back to a square bbox crop.
      */
     fun alignCrop(bitmap: Bitmap, face: DetectedFace): Bitmap {
-        val points = face.landmarks
-        val usable = points.indices.filter { points[it] != null }
+        val p = face.landmarks
         val out = Bitmap.createBitmap(INPUT_SIZE, INPUT_SIZE, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-        if (usable.size >= 2 && points[0] != null && points[1] != null) {
+        val mouthCentre = if (p[3] != null && p[4] != null) {
+            PointF((p[3]!!.x + p[4]!!.x) / 2f, (p[3]!!.y + p[4]!!.y) / 2f)
+        } else {
+            null
+        }
+        // ArcFace template (112x112): image-left eye, image-right eye,
+        // nose tip, mouth centre (mean of the two lip corners).
+        val src = mutableListOf<PointF>()
+        val dst = mutableListOf<PointF>()
+        if (p[0] != null && p[1] != null) {
+            src += p[0]!!; dst += PointF(38.2946f, 51.6963f)
+            src += p[1]!!; dst += PointF(73.5318f, 51.5014f)
+            if (p[2] != null) {
+                src += p[2]!!; dst += PointF(56.0252f, 71.7366f)
+            }
+            if (mouthCentre != null) {
+                src += mouthCentre; dst += PointF(54.1396f, 92.2848f)
+            }
+        }
+        if (src.size >= 2) {
             // Least-squares similarity: dst = [a -b; b a] * src + t
             var sx = 0.0; var sy = 0.0; var dx = 0.0; var dy = 0.0
-            for (i in usable) {
-                sx += points[i]!!.x; sy += points[i]!!.y
-                dx += REFERENCE_XY[i * 2] * INPUT_SIZE; dy += REFERENCE_XY[i * 2 + 1] * INPUT_SIZE
+            for (i in src.indices) {
+                sx += src[i].x; sy += src[i].y
+                dx += dst[i].x; dy += dst[i].y
             }
-            val n = usable.size.toDouble()
+            val n = src.size.toDouble()
             sx /= n; sy /= n; dx /= n; dy /= n
             var numA = 0.0; var numB = 0.0; var den = 0.0
-            for (i in usable) {
-                val px = points[i]!!.x - sx
-                val py = points[i]!!.y - sy
-                val qx = REFERENCE_XY[i * 2] * INPUT_SIZE - dx
-                val qy = REFERENCE_XY[i * 2 + 1] * INPUT_SIZE - dy
+            for (i in src.indices) {
+                val px = src[i].x - sx
+                val py = src[i].y - sy
+                val qx = dst[i].x - dx
+                val qy = dst[i].y - dy
                 numA += px * qx + py * qy
                 numB += px * qy - py * qx
                 den += px * px + py * py
             }
             if (den > 0) {
-                val a = (numA / den).toFloat()
-                val b = (numB / den).toFloat()
-                val tx = (dx - (a * sx - b * sy)).toFloat()
-                val ty = (dy - (b * sx + a * sy)).toFloat()
+                val a = numA / den
+                val b = numB / den
+                val tx = dx - (a * sx - b * sy)
+                val ty = dy - (b * sx + a * sy)
+                // Compose with K: x' = kx*x + ox, y' = ky*y.
+                val kx = INPUT_SIZE / 96.0
+                val ky = INPUT_SIZE / 112.0
+                val ox = -8.0 * INPUT_SIZE / 96.0
                 val matrix = Matrix()
                 matrix.setValues(
                     floatArrayOf(
-                        a, -b, tx,
-                        b, a, ty,
+                        (kx * a).toFloat(), (-kx * b).toFloat(),
+                        (kx * tx + ox).toFloat(),
+                        (ky * b).toFloat(), (ky * a).toFloat(),
+                        (ky * ty).toFloat(),
                         0f, 0f, 1f
                     )
                 )
@@ -592,11 +630,12 @@ object FaceEngine {
         val side = max(box.width(), box.height()) * 1.35f
         val cx = box.centerX()
         val cy = box.centerY() - side * 0.05f
-        val src = RectF(cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2)
+        val srcRect = RectF(cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2)
         canvas.drawBitmap(
             bitmap,
             android.graphics.Rect(
-                src.left.toInt(), src.top.toInt(), src.right.toInt(), src.bottom.toInt()
+                srcRect.left.toInt(), srcRect.top.toInt(),
+                srcRect.right.toInt(), srcRect.bottom.toInt()
             ),
             RectF(0f, 0f, INPUT_SIZE.toFloat(), INPUT_SIZE.toFloat()),
             paint
@@ -792,9 +831,7 @@ object FaceEngine {
                 val key = "${min(a, b)}:${max(a, b)}"
                 if (key in dismissed) continue
                 val score = cosine(centroids.getValue(a), centroids.getValue(b))
-                if (score >= prefs.faceThreshold - 0.20f &&
-                    score < prefs.faceThreshold
-                ) {
+                if (score < prefs.faceThreshold) {
                     out.add(MergeSuggestion(a, b, score))
                 }
             }

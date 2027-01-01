@@ -423,7 +423,10 @@ fun PeopleScreen(
                                 "${bn(statByPerson[pa.id]?.photoCount ?: 0)}টি",
                                 fontSize = 12.sp
                             )
-                            Text("＋", fontSize = 16.sp)
+                            Text(
+                                "＋ ${bn((sug.score * 100).toInt())}%",
+                                fontSize = 13.sp
+                            )
                             if (fb != null) FaceCropImage(
                                 fb, mediaById[fb.mediaId],
                                 Modifier.size(48.dp)
